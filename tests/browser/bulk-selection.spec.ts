@@ -37,11 +37,75 @@ test.describe.serial('readable captions and roadmap bulk selection',()=>{
 
  test('selects only visible work items by filter, but explicitly selected epics include hidden and collapsed children in the review',async()=>{
   test.setTimeout(90000);await replace(workspace());const page=await context.newPage();await page.goto('/app');await ready(page);await page.getByRole('button',{name:'Filter by platform',exact:true}).click();await page.locator('.roadmap-filter-popover').getByRole('checkbox',{name:'Backend',exact:true}).check();await page.locator('.roadmap-filter-popover').getByRole('button',{name:'Done',exact:true}).click();await page.locator('[data-row-task=t1] .status-circle').click({modifiers:['Control']});await page.getByRole('button',{name:'Select visible sub-items',exact:true}).click();await expect(selection(page)).toContainText('2 sub-items selected');await expect(row(page,'feature','f1')).not.toBeChecked();await expect(row(page,'task','t3')).toHaveCount(0);await page.getByRole('button',{name:'Clear',exact:true}).click();await expect(selection(page)).toHaveCount(0);await expect(page.locator('[data-row-select]')).toHaveCount(0);
-  await page.locator('[data-row-task=t1] .work-name').click({modifiers:['Meta']});await page.locator('[data-row-feature=f1] .work-name').click({modifiers:['Control']});await expect(row(page,'task','t1')).toBeChecked();await expect(row(page,'task','t1')).toBeDisabled();await expect(selection(page)).toContainText('1 work item · 3 sub-items selected');await page.getByRole('button',{name:'Delete selected',exact:true}).click();await expect(review(page)).toContainText('Frontend screen');await expect(review(page).getByRole('button',{name:'Delete 4 items',exact:true})).toBeEnabled();await review(page).getByRole('button',{name:'Cancel',exact:true}).click();
-  await page.getByRole('button',{name:'Clear filters',exact:true}).click();await row(page,'feature','f2').check();await expect(row(page,'task','t4')).toHaveCount(0);await expect(selection(page)).toContainText('2 work items · 4 sub-items selected');
+  await page.locator('[data-row-task=t1] .work-name').click({modifiers:['Meta']});await page.locator('[data-row-feature=f1] .work-name').click({modifiers:['Control']});await expect(row(page,'task','t1')).toBeChecked();await expect(row(page,'task','t1')).toBeEnabled();await expect(selection(page)).toContainText('1 work item · 1 sub-item selected');await page.getByRole('button',{name:'Delete selected',exact:true}).click();await expect(review(page)).toContainText('Frontend screen');await expect(review(page).getByRole('button',{name:'Delete 4 items',exact:true})).toBeEnabled();await review(page).getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.getByRole('button',{name:'Clear filters',exact:true}).click();await row(page,'feature','f2').check();await expect(row(page,'task','t4')).toHaveCount(0);await expect(selection(page)).toContainText('2 work items · 1 sub-item selected');
   for(const width of [375,320]){await page.setViewportSize({width,height:812});expect(await selection(page).evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);expect(await page.locator('.timeline-toolbar').evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);await page.screenshot({path:`test-results/bulk-selection-${width}.png`,fullPage:true});}
   await page.getByRole('button',{name:'Delete selected',exact:true}).click();await expect(review(page).getByRole('list',{name:'Items to delete'}).locator('li')).toHaveCount(6);await expect(review(page)).toContainText('Hidden frontend');expect(await review(page).evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);await page.screenshot({path:'test-results/bulk-delete-review-mobile.png',fullPage:true});await review(page).getByRole('button',{name:'Delete 6 items',exact:true}).click();await ready(page);
   const data=(await snapshot()).workspace.projects[0].data;expect(data.features.map((f:{id:string})=>f.id)).toEqual(['empty']);expect(data.tasks).toEqual([]);expect(data.milestones[0].featureIds).toEqual([]);await page.reload();await ready(page);await expect(selection(page)).toHaveCount(0);await expect(page.getByText('Empty epic',{exact:true})).toBeVisible();await page.close();
+ });
+
+ test('changes statuses of explicitly selected items in one save and preserves dates and estimates',async()=>{
+  const value=workspace(),data=value.projects[0].data;
+  value.preferences.page='timeline';
+  Object.assign(data.features[0],{status:'progress',manualEnd:'2026-11-09',manualEndFraction:.5,effortOverride:8.5});
+  Object.assign(data.tasks[0],{status:'progress',manualEndFraction:.5,remaining:2.5});
+  value.projects.push({...structuredClone(value.projects[0]),id:'other-project',name:'Other project'});
+  await replace(value);
+  const page=await context.newPage();
+  await page.clock.install({time:new Date('2026-11-02T12:00:00Z')});
+  await page.goto('/app');
+  await ready(page);
+  const before=await snapshot();
+  const epic=page.locator('[data-row-feature=f1] .work-name');
+  const child=page.locator('.task-bar[data-task=t1]');
+  const deselected=page.locator('[data-row-task=t2] .work-name');
+  await epic.click({modifiers:['Control']});
+  await expect(row(page,'task','t1')).not.toBeChecked();
+  await child.click({modifiers:['Meta']});
+  await expect(row(page,'task','t1')).toBeChecked();
+  await deselected.click({modifiers:['Control']});
+  await expect(row(page,'task','t2')).toBeChecked();
+  await deselected.click({modifiers:['Meta']});
+  await expect(row(page,'task','t2')).not.toBeChecked();
+  await page.locator('[data-row-feature=f2] .work-name').click({modifiers:['Control']});
+  await expect(row(page,'task','t4')).toHaveCount(0);
+  await expect(selection(page)).toContainText('2 work items · 1 sub-item selected');
+
+  const changeStatus=selection(page).getByRole('button',{name:'Change status',exact:true});
+  const dialog=page.getByRole('dialog',{name:'Change status',exact:true});
+  const status=dialog.getByLabel('Status',{exact:true});
+  const apply=dialog.getByRole('button',{name:'Apply',exact:true});
+  await changeStatus.click();
+  await expect(status).toHaveValue('');
+  await expect(apply).toBeDisabled();
+  await status.selectOption('done');
+  await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(row(page,'feature','f1')).toBeChecked();
+  await expect(row(page,'task','t1')).toBeChecked();
+  expect(await snapshot()).toEqual(before);
+
+  await changeStatus.click();
+  await status.selectOption('done');
+  await apply.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(selection(page)).toHaveCount(0);
+  const expected=structuredClone(before.workspace) as Workspace;
+  const updated=expected.projects[0].data;
+  updated.features[0].status='done';
+  updated.features[1].status='done';
+  Object.assign(updated.tasks[0],{status:'done',completedDate:updated.tasks[0].manualEnd});
+  await expect.poll(async()=>(await snapshot()).workspace).toEqual(expected);
+  await ready(page);
+  expect((await snapshot()).revision).toBe(before.revision+1);
+
+  await page.reload();
+  await ready(page);
+  await expect(page.locator('[data-feature-status=f1]')).toHaveText('Done');
+  await expect(page.locator('[data-feature-status=f2]')).toHaveText('Done');
+  await page.locator('[data-row-task=t1] .work-name').click();
+  await expect(page.locator('#taskStatus')).toHaveValue('done');
+  expect((await snapshot()).workspace).toEqual(expected);
+  await page.close();
  });
 
  test('supports keyboard selection, exits with Escape and clears selection when switching projects with matching row IDs',async()=>{

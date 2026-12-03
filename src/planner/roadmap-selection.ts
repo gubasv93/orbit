@@ -1,6 +1,15 @@
 import type {ProjectData} from '../lib/schema';
+import type {ScheduledTask} from './engine';
+import {changeFeatureStatus,type FeatureStatus} from './feature-status';
+import {changeTaskStatus} from './task-status';
 
 export type RoadmapSelection={featureIds:readonly string[];taskIds:readonly string[]};
+
+export function changeRoadmapStatus(data:ProjectData,selection:RoadmapSelection,status:FeatureStatus,schedule:Readonly<Record<string,ScheduledTask>>){
+ const featureIds=new Set(selection.featureIds),taskIds=new Set(selection.taskIds);
+ for(const feature of data.features)if(featureIds.has(feature.id))changeFeatureStatus(feature,status);
+ for(const task of data.tasks)if(taskIds.has(task.id))changeTaskStatus(task,status,schedule[task.id]);
+}
 
 /** Parent selection includes every child, independent of filters or collapse. */
 export function roadmapDeletionPlan(data:ProjectData,selection:RoadmapSelection){

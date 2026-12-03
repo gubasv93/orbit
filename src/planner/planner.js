@@ -27,7 +27,7 @@ import {resizeWindow,taskResizeEstimate,resizeTask} from './resize';
 import {getItemDetails} from './item-details';
 import {shiftFeatureDates} from './feature-dates';
 import {moveRoadmapItem} from './roadmap-order';
-import {roadmapDeletionPlan,deleteRoadmapItems} from './roadmap-selection';
+import {changeRoadmapStatus,roadmapDeletionPlan,deleteRoadmapItems} from './roadmap-selection';
 import {initializeDependencySettings,pinDependentDates} from './dependency-settings';
 import {taskTimeBreakdown,featureTimeBreakdown,capacityGradient,timeCategories,dependencyPath} from './timeline';
 import {buildStoryWorkItems,workstreamNames,storyWorkItems,storyRoleIds,planStoryRoles} from './stories';
@@ -499,14 +499,20 @@ function roadmapSelectionTarget(element){
  return {kind:row.dataset.rowTask?'task':'feature',id:row.dataset.rowTask||row.dataset.rowFeature};
 }
 function focusRoadmapItem(kind,id){$(`[data-row-select="${kind}"][data-id="${id}"],[data-row-drag="${kind}"][data-id="${id}"]`)?.focus({preventScroll:true});}
-function currentDeletionPlan(){return roadmapDeletionPlan(data,{featureIds:view.selectedFeatureIds,taskIds:view.selectedTaskIds});}
-function isRoadmapSelected(kind,item){return view.selectionMode&&(kind==='feature'?view.selectedFeatureIds.includes(item.id):view.selectedTaskIds.includes(item.id)||view.selectedFeatureIds.includes(item.featureId));}
-function rowSelectionCheckbox(kind,item){const inherited=kind==='task'&&view.selectedFeatureIds.includes(item.featureId);return `<label class="row-selection"><input type="checkbox" data-row-select="${kind}" data-id="${item.id}" aria-label="Select ${kind==='feature'?'work item':'sub-item'} ${esc(item.title)}${kind==='task'?' · '+esc(taskRole(item)||'No role'):''}" ${isRoadmapSelected(kind,item)?'checked':''} ${inherited?'disabled':''}><span class="visually-hidden">${inherited?'Included with the selected work item':''}</span></label>`;}
-function toggleRoadmapSelection(kind,id){const item=kind==='feature'?getFeature(id):getTask(id);if(!item||kind==='task'&&view.selectedFeatureIds.includes(item.featureId))return;const key=kind==='feature'?'selectedFeatureIds':'selectedTaskIds';view[key]=view[key].includes(id)?view[key].filter(value=>value!==id):[...view[key],id];view.drawer=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;render();focusRoadmapItem(kind,id);}
+function currentRoadmapSelection(){return {featureIds:view.selectedFeatureIds,taskIds:view.selectedTaskIds};}
+function selectionKey(kind){return kind==='feature'?'selectedFeatureIds':'selectedTaskIds';}
+function isRoadmapSelected(kind,item){return view[selectionKey(kind)].includes(item.id);}
+function rowSelectionCheckbox(kind,item){return `<label class="row-selection"><input type="checkbox" data-row-select="${kind}" data-id="${item.id}" aria-label="Select ${kind==='feature'?'work item':'sub-item'} ${esc(item.title)}${kind==='task'?' · '+esc(taskRole(item)||'No role'):''}" ${isRoadmapSelected(kind,item)?'checked':''}></label>`;}
+function toggleRoadmapSelection(kind,id){if(!(kind==='feature'?getFeature(id):getTask(id)))return;const key=selectionKey(kind);view[key]=view[key].includes(id)?view[key].filter(value=>value!==id):[...view[key],id];view.drawer=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;render();focusRoadmapItem(kind,id);}
 function matchesRoadmapFilters(t){return (!view.filterPeople.length||view.filterPeople.includes(t.assignee))&&(!view.filterRoles.length||view.filterRoles.includes(roleFilterId(t)))&&(!view.filterPlatforms.length||view.filterPlatforms.includes(t.platform));}
 function visibleRoadmapFeatures(){return data.features.filter(f=>(!view.showOnlyRisks||computed.featureInfo[f.id].atRisk)&&(!isFiltered()||matchingTasks(f.id).length||Boolean(standaloneFeatureTask(data,f)&&matchesRoadmapFilters(standaloneFeatureTask(data,f)))));}
 function visibleRoadmapTasks(){return visibleRoadmapFeatures().flatMap(f=>f.collapsed?[]:matchingTasks(f.id));}
-function selectionToolbar(){if(!view.selectionMode)return '';const plan=currentDeletionPlan();return `<div class="bulk-selection-toolbar" role="region" aria-label="Roadmap selection"><span role="status">${plan.total?`${plan.features.length?plan.features.length+' work item'+(plan.features.length===1?'':'s')+' · ':''}${plan.tasks.length} sub-item${plan.tasks.length===1?'':'s'} selected`:'Select rows to delete'}</span><div class="bulk-selection-actions"><button class="mini-btn" data-action="select-visible-items" aria-label="Select visible sub-items" ${!visibleRoadmapTasks().length?'disabled':''}>Select visible sub-items</button><button class="mini-btn" data-action="clear-roadmap-selection" ${!plan.total?'disabled':''}>Clear</button><button class="btn sm danger" data-action="bulk-delete" ${!plan.total?'disabled':''}>${icon('trash',13)} Delete selected</button></div></div>`;}
+function selectionToolbar(){
+ if(!view.selectionMode)return '';
+ const {featureIds,taskIds}=currentRoadmapSelection(),features=featureIds.length,tasks=taskIds.length;
+ const count=[features&&`${features} work item${features===1?'':'s'}`,tasks&&`${tasks} sub-item${tasks===1?'':'s'}`].filter(Boolean).join(' · ');
+ return `<div class="bulk-selection-toolbar" role="region" aria-label="Roadmap selection"><span role="status">${count} selected</span><div class="bulk-selection-actions"><button class="mini-btn" data-action="select-visible-items" aria-label="Select visible sub-items" ${!visibleRoadmapTasks().length?'disabled':''}>Select visible sub-items</button><button class="mini-btn" data-action="clear-roadmap-selection">Clear</button><button class="btn sm" data-action="bulk-status">Change status</button><button class="btn sm danger" data-action="bulk-delete">${icon('trash',13)} Delete selected</button></div></div>`;
+}
 function timelineView(){const filtered=isFiltered();
  return `<section class="card board"><h1 class="visually-hidden">Product roadmap</h1><div class="board-toolbar timeline-toolbar">
  <div class="timeline-filters"><span class="section-label">Timeline</span>${filterTrigger('people')}${filterTrigger('roles')}${filterTrigger('platforms')}${filtered?`<button class="clear-filters" data-action="clear-filters" aria-label="Clear filters" title="Clear all filters">${icon('close',13)}<span>Clear filters</span></button>`:''}</div>
@@ -710,8 +716,12 @@ function milestoneInspector(m){let risk=(m.featureIds||[]).map(id=>({f:getFeatur
 function modalMarkup(){if(!view.modal)return '';let m=view.modal,content='',title='',subtitle='',footer='',wide=false;
  const dismiss=`<button type="button" class="btn" data-action="close-modal">Cancel</button>`;
  const submit=(name)=>`${dismiss}<button type="submit" class="btn primary">${icon('check')} ${name}</button>`;
- if(m.type==='bulk-delete'){
- const plan=currentDeletionPlan();title='Delete selected items?';subtitle=`${plan.features.length} work item${plan.features.length===1?'':'s'} and ${plan.tasks.length} sub-item${plan.tasks.length===1?'':'s'}.`;
+ if(m.type==='bulk-status'){
+ const {featureIds,taskIds}=currentRoadmapSelection(),total=featureIds.length+taskIds.length;
+ title='Change status';subtitle=`Apply a status to ${total} selected item${total===1?'':'s'}.`;
+ content=`<form id="modalForm" data-form="bulk-status">${selectField('Status','bulkStatus',[['','Choose a status'],...Object.entries(statusLabels)],m.status||'')}<div class="dialog-foot">${dismiss}<button type="submit" class="btn primary" ${m.status?'':'disabled'}>${icon('check')} Apply</button></div></form>`;
+ }else if(m.type==='bulk-delete'){
+ const plan=roadmapDeletionPlan(data,currentRoadmapSelection());title='Delete selected items?';subtitle=`${plan.features.length} work item${plan.features.length===1?'':'s'} and ${plan.tasks.length} sub-item${plan.tasks.length===1?'':'s'}.`;
  content=`<form id="modalForm" data-form="bulk-delete">${plan.features.length?'<div class="notice warn">Selected work items include all their sub-items, including collapsed or filtered items.</div>':''}<ul class="bulk-delete-list" aria-label="Items to delete">${plan.features.map(f=>`<li><strong>${esc(f.title)}</strong><small>Work item</small></li>`).join('')}${plan.tasks.map(t=>`<li><strong>${esc(t.title)}</strong><small>${esc([taskRole(t),getFeature(t.featureId)?.title].filter(Boolean).join(' · '))}</small></li>`).join('')}</ul><div class="dialog-foot">${dismiss}<button type="submit" class="btn danger" ${!plan.total?'disabled':''}>Delete ${plan.total} item${plan.total===1?'':'s'}</button></div></form>`;
  }else if(m.type==='move-row'){
  const item=m.kind==='feature'?getFeature(m.id):getTask(m.id);if(!item)return '';
@@ -905,7 +915,7 @@ function render(){view.filterRoles=view.filterRoles.filter(id=>id===''||data.rol
 function change(mutator,notif){mutator();persist();render();if(notif)notify(notif)}
 function openModal(type,extras={}){view.filterMenu=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;view.modal={type,...extras};render();const f=$('#modalForm input[autofocus]');if(f)f.focus()}
 function openDrawer(type,id){view.filterMenu=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;view.drawer={type,id};view.modal=null;render()}
-function closeModal(){const type=view.modal?.type,date=view.modal?.date;view.modal=type==='delete-project'?{type:'settings'}:null;render();if(type==='milestone-group')$(`[data-action="open-milestone-group"][data-date="${date}"]`)?.focus({preventScroll:true});if(type==='bulk-delete')$('[data-action=bulk-delete]')?.focus({preventScroll:true});if(type==='delete-project')$('[data-action=delete-project]')?.focus();}
+function closeModal(){const type=view.modal?.type,date=view.modal?.date;view.modal=type==='delete-project'?{type:'settings'}:null;render();if(type==='milestone-group')$(`[data-action="open-milestone-group"][data-date="${date}"]`)?.focus({preventScroll:true});if(type==='bulk-delete'||type==='bulk-status')$(`[data-action=${type}]`)?.focus({preventScroll:true});if(type==='delete-project')$('[data-action=delete-project]')?.focus();}
 function closeDrawer(){view.drawer=null;render()}
 function deleteDependency(id){data.tasks.forEach(t=>t.dependsOn=(t.dependsOn||[]).filter(x=>x!==id))}
 function applyForm(form){let m=view.modal;const F=new FormData(form),g=k=>F.get(k);if(!m)return;
@@ -917,8 +927,12 @@ function applyForm(form){let m=view.modal;const F=new FormData(form),g=k=>F.get(
    const next=workspace.projects[Math.min(position,workspace.projects.length-1)];workspace.activeId=next?.id||null;data=next?.data||newProjectData();
    clearRoadmapSelection();Object.assign(view,{page:'timeline',iteration:data.iterations[0]?.id,setupStep:next?.onboardingStep||0,drawer:null,modal:null,filterPeople:[],filterRoles:[],filterPlatforms:[],filterMenu:null,showOnlyRisks:false,drag:null,rowDrag:null,linkSource:null,linkDrag:null,selectedLink:null,rangeStart:alignScaleStart(today(),view.scale),scaleFocusDate:today(),scrollToStart:true});
   },'Project deleted');
+ }else if(m.type==='bulk-status'){
+  const status=g('bulkStatus');if(!view.selectionMode||!Object.hasOwn(statusLabels,status))return;
+  change(()=>{changeRoadmapStatus(data,currentRoadmapSelection(),status,computed.schedule);clearRoadmapSelection();view.modal=null;},'Selected item statuses updated');
+  $('#ganttScroller')?.focus({preventScroll:true});
  }else if(m.type==='bulk-delete'){
-  change(()=>{deleteRoadmapItems(data,{featureIds:view.selectedFeatureIds,taskIds:view.selectedTaskIds});clearRoadmapSelection();view.modal=null;view.drawer=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;},'Selected items deleted');$('#ganttScroller')?.focus({preventScroll:true});
+  change(()=>{deleteRoadmapItems(data,currentRoadmapSelection());clearRoadmapSelection();view.modal=null;view.drawer=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;},'Selected items deleted');$('#ganttScroller')?.focus({preventScroll:true});
  }else if(m.type==='move-row'){
  const parent=String(g('moveParent')||''),before=String(g('movePosition')||'');
  let move;
@@ -1049,7 +1063,7 @@ listen(root,'click',e=>{
  let el=e.target.closest('[data-action]');if(!el)return;
  let action=el.dataset.action,id=el.dataset.id;
  // Filters remain usable immediately after a map drag or its cancellation.
- if(Date.now()-lastDragAt<260&&!['toggle-filter','clear-filter','close-filter','clear-filters','toggle-item-conflicts','close-item-popup','popup-open-details','select-visible-items','clear-roadmap-selection','bulk-delete'].includes(action))return;
+ if(Date.now()-lastDragAt<260&&!['toggle-filter','clear-filter','close-filter','clear-filters','toggle-item-conflicts','close-item-popup','popup-open-details','select-visible-items','clear-roadmap-selection','bulk-delete','bulk-status'].includes(action))return;
  if(view.linkSource&&action==='drawer-task'){addMapDependency(view.linkSource,id);return;}
  if(action==='modal-backdrop'&&e.target!==el)return;
  switch(action){
@@ -1063,7 +1077,8 @@ listen(root,'click',e=>{
  case 'noop':break;
  case 'clear-roadmap-selection':clearRoadmapSelection();render();$('#ganttScroller')?.focus({preventScroll:true});break;
  case 'select-visible-items':view.selectedTaskIds=[...new Set([...view.selectedTaskIds,...visibleRoadmapTasks().map(t=>t.id)])];render();$('[data-action=select-visible-items]')?.focus({preventScroll:true});break;
- case 'bulk-delete':if(currentDeletionPlan().total)openModal('bulk-delete');break;
+ case 'bulk-status':if(view.selectionMode){openModal('bulk-status');$('#bulkStatus')?.focus();}break;
+ case 'bulk-delete':if(view.selectionMode)openModal('bulk-delete');break;
  case 'resize-bar':openDrawer(el.dataset.resizeKind,id);break;
  case 'link-from':view.linkSource=id;view.selectedLink=null;render();break;
  case 'link-to':if(view.linkSource)addMapDependency(view.linkSource,id);break;
@@ -1201,6 +1216,10 @@ listen(root,'change',e=>{
  if(view.modal?.type==='meeting'&&target.closest('#modalForm')){
   if(target.name==='recurrence'&&target.value==='weekly')$('#modalForm [name="interval"]').value='1';
   syncMeetingForm();return;
+ }
+ if(view.modal?.type==='bulk-status'&&target.id==='bulkStatus'){
+  view.modal.status=Object.hasOwn(statusLabels,target.value)?target.value:'';
+  target.form.querySelector('button[type="submit"]').disabled=!view.modal.status;return;
  }
  if(view.modal?.type==='move-row'&&target.id==='moveParent'){$('#movePosition').innerHTML=sanitizeMarkup(movePositionOptions('task',view.modal.id,target.value));return;}
  if(view.modal?.type==='settings'&&target.closest('#modalForm')){syncDependencySettings();return;}

@@ -1,7 +1,27 @@
 import {it,expect} from 'vitest';
-import {fullWorkspace} from './fixtures';
+import {fullWorkspace,projectData} from './fixtures';
 import {workspaceSchema} from '../src/lib/schema';
-import {roadmapDeletionPlan,deleteRoadmapItems} from '../src/planner/roadmap-selection';
+import {createScheduler} from '../src/planner/engine';
+import {changeRoadmapStatus,roadmapDeletionPlan,deleteRoadmapItems} from '../src/planner/roadmap-selection';
+
+it('preserves both forecast windows when pausing selected dependent sub-items in one batch',()=>{
+ const data=projectData(),first=data.tasks[0];
+ Object.assign(first,{effort:1.5,remaining:1.5,start:'2026-10-24'});
+ const second={...first,id:'t2',dependsOn:[first.id]};
+ const unselected={...first,id:'t3'};
+ data.tasks.push(second,unselected);
+ const before=structuredClone(data),{schedule}=createScheduler(data).calculate();
+ changeRoadmapStatus(data,{featureIds:['f1'],taskIds:[first.id,second.id]},'hold',schedule);
+ const paused=createScheduler(data).calculate().schedule;
+ for(const task of [first,second]){
+  const {start,end,endFraction}=schedule[task.id];
+  expect(paused[task.id]).toMatchObject({start,end,endFraction:.5,hold:true});
+  expect(endFraction).toBe(.5);
+  expect(task).toMatchObject({status:'hold',effort:1.5,remaining:1.5});
+ }
+ expect(data.features).toEqual([{...before.features[0],status:'hold'}]);
+ expect(unselected).toEqual(before.tasks[2]);
+});
 
 function roadmap(){
  const workspace=fullWorkspace(),data=workspace.projects[0].data;
