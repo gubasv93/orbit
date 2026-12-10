@@ -156,6 +156,23 @@ test('milestones sharing a date use an accessible picker while individual milest
       {id:'m4',title:'Separate release',date:'2026-11-18',color:'#ad72ca',featureIds:[]},
     ];await seed(context,data);await open(page);
     const group=page.locator('.milestone-group-pin[data-date="2026-11-16"]');await expect(group).toHaveCount(1);await expect(group).toHaveText(/3 milestones/);await expect(group).toHaveAttribute('aria-haspopup','dialog');await expect(group).not.toHaveAttribute('data-id');
+    const pin=page.locator('.milestone-pin[data-id=m4]');
+    for(const marker of [group,pin]){
+      const hits=await marker.evaluate(node=>{
+        const scroller=node.closest<HTMLElement>('#ganttScroller')!;
+        const corner=scroller.querySelector('.gantt-corner')!;
+        const initialLeft=scroller.scrollLeft;
+        const {x,width}=node.getBoundingClientRect();
+        const boundary=corner.getBoundingClientRect().right;
+        scroller.scrollLeft+=x+width/2-boundary;
+        const {y,height}=node.getBoundingClientRect();
+        const left=document.elementFromPoint(boundary-8,y+height/2);
+        const right=document.elementFromPoint(boundary+8,y+height/2);
+        scroller.scrollLeft=initialLeft;
+        return {corner:corner.contains(left),marker:node.contains(right)};
+      });
+      expect(hits).toEqual({corner:true,marker:true});
+    }
     for(const id of ['m1','m2','m3'])await expect(page.locator(`.milestone-pin[data-id="${id}"]`)).toHaveCount(0);
     await group.focus();await page.keyboard.press('Enter');let picker=page.getByRole('dialog');await expect(picker).toBeVisible();
     for(const title of ['Internal release','Customer preview','Operations readiness'])await expect(picker.getByRole('button',{name:'Open milestone '+title,exact:true})).toBeVisible();
@@ -171,7 +188,7 @@ test('milestones sharing a date use an accessible picker while individual milest
       await page.screenshot({path:test.info().outputPath(`same-day-milestones-${width}.png`),fullPage:true});await page.keyboard.press('Escape');await expect(group).toBeFocused();
     }
     await page.setViewportSize({width:1440,height:1000});await page.getByLabel('Timeline scale',{exact:true}).selectOption('week');await expect(group).toHaveCount(1);await expect(group).toHaveText(/3 milestones/);
-    await page.getByLabel('Timeline scale',{exact:true}).selectOption('day');const pin=page.locator('.milestone-pin[data-id=m4]');await pin.scrollIntoViewIfNeeded();const before=(await pin.boundingBox())!,cell=(await page.locator('.day-cell').first().boundingBox())!;
+    await page.getByLabel('Timeline scale',{exact:true}).selectOption('day');await pin.scrollIntoViewIfNeeded();const before=(await pin.boundingBox())!,cell=(await page.locator('.day-cell').first().boundingBox())!;
     await page.mouse.move(before.x+before.width/2,before.y+before.height/2);await page.mouse.down();await page.mouse.move(before.x+before.width/2+cell.width,before.y+before.height/2,{steps:6});await page.mouse.up();
     await expect.poll(async()=>(await currentData(context)).milestones.find(item=>item.id==='m4')?.date).toBe('2026-11-19');await ready(page);
     expect((await currentData(context)).milestones.filter(item=>item.id!=='m4').every(item=>item.date==='2026-11-16')).toBe(true);

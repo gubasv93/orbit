@@ -584,14 +584,14 @@ function grouping(start,count,kind){let segments=[],last=null;for(let i=0;i<coun
 }
 function timeBand(groups,kind){return `<div class="time-band ${kind}">${groups.map(g=>`<div class="time-segment" style="width:${g.count*view.zoom}px" data-date="${g.date}" title="${fullD(g.date)} · Double-click to add milestone">${esc(g.label)}</div>`).join('')}</div>`}
 function holidayLabel(day){return data.holidays.filter(holiday=>asDay(holiday.date)===day).map(holiday=>holiday.name).filter(Boolean).join(' · ');}
-function headings(){let start=asDay(view.rangeStart),days=view.days,scale=view.scale,cell=view.zoom;
+function headings(milestonePins){let start=asDay(view.rangeStart),days=view.days,scale=view.scale,cell=view.zoom;
  let header='';
  if(scale==='day'){const month=grouping(start,days,'month'),week=grouping(start,days,'week');header=timeBand(month,'upper')+timeBand(week,'middle')+`<div class="day-head">${Array.from({length:days},(_,i)=>{let d=start+i,s=fromDay(d),off=dow(d)===0||dow(d)===6,h=isHoliday(d);return `<div class="day-cell ${off?'weekend':''} ${h?'holiday':''} ${s===today()?'today':''}" data-date="${s}" title="${esc(fullD(s)+(h?' · '+holidayLabel(d):''))} · Double-click for milestone" ${h?`aria-label="${esc(holidayLabel(d)+' · '+fullD(s))}"`:''}>${new Date(d*DAY).getUTCDate()}</div>`}).join('')}</div>`}
  else if(scale==='week')header=timeBand(grouping(start,days,'month'),'upper')+timeBand(grouping(start,days,'week'),'lower');
  else if(scale==='month')header=timeBand(grouping(start,days,'year'),'upper')+timeBand(grouping(start,days,'month'),'lower');
  else if(scale==='quarter')header=timeBand(grouping(start,days,'year'),'upper')+timeBand(grouping(start,days,'quarter'),'lower');
  else header=timeBand(grouping(start,days,'decade'),'upper')+timeBand(grouping(start,days,'year'),'lower');
- return `<div class="gantt-header scale-${scale}"><div class="gantt-corner"><div><strong>WORK ITEM / SUB-ITEM</strong><small>${isFiltered()?'Filtered view':data.tasks.length+' sub-items'}</small></div><button class="table-add-feature" data-action="open-feature" ${view.selectionMode?'disabled':''}>${icon('plus',13)} Add work item</button></div><div class="calendar-head" style="width:${days*cell}px">${header}${asDay(today())>=start&&asDay(today())<start+days?`<div class="today-tag" style="left:${leftPct(asDay(today()))+cell/2}px">Today</div>`:''}</div></div>`;
+ return `<div class="gantt-header scale-${scale}"><div class="gantt-corner"><div><strong>WORK ITEM / SUB-ITEM</strong><small>${isFiltered()?'Filtered view':data.tasks.length+' sub-items'}</small></div><button class="table-add-feature" data-action="open-feature" ${view.selectionMode?'disabled':''}>${icon('plus',13)} Add work item</button></div><div class="calendar-head" style="width:${days*cell}px">${header}${asDay(today())>=start&&asDay(today())<start+days?`<div class="today-tag" style="left:${leftPct(asDay(today()))+cell/2}px">Today</div>`:''}${milestonePins}</div></div>`;
 }
 function leftPct(n){return (n-asDay(view.rangeStart))*view.zoom}
 function widthSpan(start,end,fraction=1){return Math.max(2,(end-start+fraction)*view.zoom)}
@@ -727,21 +727,28 @@ function drawDependencyLines(){
  html+='</g>';const holder=document.createElement('div');holder.innerHTML=sanitizeMarkup(`<svg xmlns="http://www.w3.org/2000/svg">${html}</svg>`);const safe=holder.querySelector('svg');svg.replaceChildren(...(safe?[...safe.childNodes]:[]));
 }
 function milestoneAtRisk(m){return (m.featureIds||[]).some(id=>{const feature=computed.featureInfo[id];return feature&&feature.end!==null&&feature.end>asDay(m.date)});}
-function ganttOverlay(){let arr=[],range=asDay(view.rangeStart),max=range+view.days,cell=view.zoom,meta=350; // CSS --meta-w handles responsive
- if(asDay(today())>=range&&asDay(today())<max){let left=`calc(var(--meta-w) + ${leftPct(asDay(today()))+cell/2}px)`;arr.push(`<div class="today-line" style="left:${left}"></div>`)}
- for(const group of groupMilestones(data.milestones)){const day=asDay(group.date);if(day<range||day>=max)continue;
- const missed=group.items.some(m=>milestoneAtRisk(m)),x=`calc(var(--meta-w) + ${leftPct(day)+cell/2}px)`,first=group.items[0];
- arr.push(`<div class="milestone-line ${missed?'risk':''}" style="left:${x};border-color:${missed?'#ed7d89':first.color}"></div>`);
- if(group.items.length===1){const m=first;arr.push(`<button class="milestone-pin ${missed?'risk':''}" style="left:${x}" data-action="drawer-milestone" data-id="${m.id}" title="${esc(m.title)} · ${fullD(m.date)} · Drag to move">${icon('flag',11)} <span>${esc(m.title)}</span></button>`);}
- else arr.push(`<button class="milestone-pin milestone-group-pin ${missed?'risk':''}" style="left:${x}" data-action="open-milestone-group" data-date="${group.date}" aria-haspopup="dialog" aria-label="${group.items.length} milestones on ${esc(fullD(group.date))}" title="${esc(group.items.map(m=>m.title).join(' · '))} · ${fullD(group.date)}">${icon('flag',11)}<span>${group.items.length} milestones</span>${icon('chevrondown',10)}</button>`);
+function ganttMarkers(){
+ const range=asDay(view.rangeStart),end=range+view.days,pins=[],lines=[];
+ const dateOffset=day=>leftPct(day)+view.zoom/2;
+ const linePosition=day=>`calc(var(--meta-w) + ${dateOffset(day)}px)`;
+ const todayDay=asDay(today());
+ if(todayDay>=range&&todayDay<end)lines.push(`<div class="today-line" style="left:${linePosition(todayDay)}"></div>`);
+ for(const {date,items} of groupMilestones(data.milestones)){
+  const day=asDay(date);if(day<range||day>=end)continue;
+  const risk=items.some(milestoneAtRisk)?'risk':'',first=items[0],left=dateOffset(day);
+  lines.push(`<div class="milestone-line ${risk}" style="left:${linePosition(day)};border-color:${risk?'#ed7d89':first.color}"></div>`);
+  if(items.length===1)pins.push(`<button class="milestone-pin ${risk}" style="left:${left}px" data-action="drawer-milestone" data-id="${first.id}" title="${esc(first.title)} · ${fullD(date)} · Drag to move">${icon('flag',11)} <span>${esc(first.title)}</span></button>`);
+  else pins.push(`<button class="milestone-pin milestone-group-pin ${risk}" style="left:${left}px" data-action="open-milestone-group" data-date="${date}" aria-haspopup="dialog" aria-label="${items.length} milestones on ${esc(fullD(date))}" title="${esc(items.map(m=>m.title).join(' · '))} · ${fullD(date)}">${icon('flag',11)}<span>${items.length} milestones</span>${icon('chevrondown',10)}</button>`);
  }
- return arr.join('')}
+ return {pins:pins.join(''),lines:lines.join('')};
+}
 function renderGantt(){
+ const {pins,lines}=ganttMarkers();
  let list=visibleRoadmapFeatures();
  let rows=list.flatMap(f=>{let tasks=matchingTasks(f.id);return [featureRow(f,isFiltered()?tasks.length:null),...(featureIsCollapsed(f)?[]:tasks.map(taskRow))]});
  let filtered=isFiltered()||view.showOnlyRisks;
  let empty=`<div class="empty-message roadmap-empty-state"><span class="roadmap-empty-symbol" aria-hidden="true">${icon(filtered?'search':'layers',26)}</span><h3>${filtered?'No matching items':'Start with your first work item'}</h3><p>${filtered?'Try clearing the filters or choosing different people, roles or platforms.':'Add an outcome or initiative, then break it into smaller sub-items. Estimates work even before you build your team.'}</p>${filtered?'<button class="btn sm" data-action="clear-filters">Clear filters</button>':`<button class="btn primary" data-action="open-feature">${icon('plus',15)} Create work item</button><small>Start with a name. Add details as your plan takes shape.</small>`}</div>`;
- return `<div class="gantt-scroller ${rows.length?'':'roadmap-is-empty'}" id="ganttScroller" tabindex="0" role="region" aria-label="Roadmap timeline. Scroll left or right to browse dates."><div class="gantt-canvas scale-${view.scale} ${view.selectionMode?'selecting':''}" data-range-start="${view.rangeStart}" data-range-days="${view.days}" style="--total-days:${view.days};--cell:${view.zoom}px;min-width:calc(var(--meta-w) + ${view.days*view.zoom}px)">${headings()}${rows.join('')||empty}${ganttOverlay()}<svg class="dependency-layer" aria-label="Work item dependencies"></svg></div></div>${capacityLegend()}${view.linkSource?'<div class="map-link-notice" role="status">Choose a target connector. Escape cancels.</div>':''}${view.selectedLink?'<button class="map-link-remove btn sm danger" data-action="remove-link">Remove selected dependency</button>':''}`;
+ return `<div class="gantt-scroller ${rows.length?'':'roadmap-is-empty'}" id="ganttScroller" tabindex="0" role="region" aria-label="Roadmap timeline. Scroll left or right to browse dates."><div class="gantt-canvas scale-${view.scale} ${view.selectionMode?'selecting':''}" data-range-start="${view.rangeStart}" data-range-days="${view.days}" style="--total-days:${view.days};--cell:${view.zoom}px;min-width:calc(var(--meta-w) + ${view.days*view.zoom}px)">${headings(pins)}${rows.join('')||empty}${lines}<svg class="dependency-layer" aria-label="Work item dependencies"></svg></div></div>${capacityLegend()}${view.linkSource?'<div class="map-link-notice" role="status">Choose a target connector. Escape cancels.</div>':''}${view.selectedLink?'<button class="map-link-remove btn sm danger" data-action="remove-link">Remove selected dependency</button>':''}`;
 }
 function teamView(){
  return `${view.teamReturn?.projectId===workspace.activeId?'<section class="item-draft-return" role="status"><div><strong>Your draft is waiting</strong><p>Add a role and a teammate, then continue where you left off.</p></div><div><button class="btn sm primary" data-action="resume-item-draft">Return to item</button><button class="text-link" data-action="discard-item-draft">Discard item draft</button></div></section>':''}<div class="team-layout">
