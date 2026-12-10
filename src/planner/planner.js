@@ -139,7 +139,8 @@ const dependencyDefaultsMigrated=initializeDependencySettings(data);
 const SCALES={day:{label:'Days',zoom:38,days:91},week:{label:'Weeks',zoom:14,days:224},month:{label:'Months',zoom:5,days:640},quarter:{label:'Quarters',zoom:2.2,days:1150},year:{label:'Years',zoom:1.05,days:2192}};
 let uiPreferences=workspace.preferences||{};
 const initialScale=SCALES[uiPreferences.scale]?uiPreferences.scale:'day';
-let view={selectionMode:false,selectedFeatureIds:[],selectedTaskIds:[],page:uiPreferences.page==='capacity'?'timeline':uiPreferences.page||'timeline',scale:initialScale,zoom:SCALES[initialScale].zoom,rangeStart:alignScaleStart(today(),initialScale),days:SCALES[initialScale].days,sidebarHidden:typeof uiPreferences.sidebarHidden==='boolean'?uiPreferences.sidebarHidden:window.innerWidth<=600,filterPeople:[],filterRoles:[],filterPlatforms:[],filterMenu:null,scaleFocusDate:today(),scrollToStart:true,iteration:data.iterations[0]?.id,drawer:null,modal:null,teamReturn:null,toast:null,showOnlyRisks:false,drag:null,setupStep:currentProject()?.onboardingStep||0};
+let view={roadmapConflict:null,selectionMode:false,selectedFeatureIds:[],selectedTaskIds:[],page:uiPreferences.page==='capacity'?'timeline':uiPreferences.page||'timeline',scale:initialScale,zoom:SCALES[initialScale].zoom,rangeStart:alignScaleStart(today(),initialScale),days:SCALES[initialScale].days,sidebarHidden:typeof uiPreferences.sidebarHidden==='boolean'?uiPreferences.sidebarHidden:window.innerWidth<=600,filterPeople:[],filterRoles:[],filterPlatforms:[],filterMenu:null,scaleFocusDate:today(),scrollToStart:true,iteration:data.iterations[0]?.id,drawer:null,modal:null,teamReturn:null,toast:null,showOnlyRisks:false,drag:null,setupStep:currentProject()?.onboardingStep||0};
+const filteredCollapsedIds=new Set();
 function renderHolidayPanel(){
  if(view.page!=='availability'||view.setupStep)return;
  const panel=$('.holiday-settings');if(!panel)return;
@@ -180,7 +181,7 @@ function persist(){
 function switchProject(id){
  const project=workspace.projects.find(p=>p.id===id);if(!project)return;
  persist();clearRoadmapSelection();workspace.activeId=id;data=project.data;data.meetings||=[];migrateTeam();initializeDependencySettings(data);
- view.page='timeline';view.iteration=data.iterations[0]?.id;view.drawer=null;view.modal=null;view.setupStep=project.onboardingStep||0;view.rangeStart=alignScaleStart(today(),view.scale);view.scaleFocusDate=today();view.scrollToStart=true;view.showOnlyRisks=false;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;
+ view.page='timeline';view.iteration=data.iterations[0]?.id;view.drawer=null;view.modal=null;view.setupStep=project.onboardingStep||0;view.rangeStart=alignScaleStart(today(),view.scale);view.scaleFocusDate=today();view.scrollToStart=true;view.showOnlyRisks=false;view.roadmapConflict=null;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;
  persist();render();notify('Switched to '+project.name);
 }
 // Reuse setup from a different project without cloning its roadmap, work items, leave or milestones.
@@ -244,7 +245,7 @@ function importSummary(result){
  return 'Copied: '+details.join(' · ');
 }
 function createProject(name,sourceId='',includeTeam=false,includeMeetings=false){
- clearRoadmapSelection();
+ clearRoadmapSelection();view.roadmapConflict=null;
  const p={id:uid('proj'),name,data:newProjectData()};workspace.projects.push(p);workspace.activeId=p.id;data=p.data;
  const copied=sourceId?importSetup(sourceId,includeTeam,includeMeetings):null;
  view.page='timeline';view.iteration=data.iterations[0].id;view.drawer=null;view.modal=null;view.setupStep=1;view.rangeStart=monday(today());view.showOnlyRisks=false;
@@ -284,10 +285,43 @@ function popupItemTarget(element){
 }
 function formatMeetingTime(minutes){if(minutes===null)return 'Not scheduled';const value=Math.round(minutes*100)/100;return `${Math.floor(value/60)}h ${num(value%60,2)}m (${num(value,2)} min)`;}
 function popupMetric(key,label,value,note=''){return `<div class="item-detail-metric" data-detail-metric="${key}"><span>${esc(label)}</span> <strong>${esc(value)}</strong>${note?`<small>${esc(note)}</small>`:''}</div>`;}
+function popupConflictMarkup(detail,conflict){
+ const target=conflict.relatedTask||conflict.task;
+ const title=esc(target.title);
+ const canNavigate=target.kind!==detail.kind||target.id!==detail.id;
+ const heading=canNavigate
+  ?`<button type="button" class="inspector-task-link" data-action="jump-to-conflict" data-kind="${target.kind}" data-id="${esc(target.id)}" aria-label="Go to ${title} on the roadmap">${title}</button>`
+  :`<strong>${title}</strong>`;
+ const context=[target.featureTitle,target.role,target.assigneeName].filter(Boolean).join(' · ');
+ const dates=conflict.dates.length?dmy(conflict.dates[0]):'';
+ const lastDate=conflict.dates.length>1?` – ${dmy(conflict.dates.at(-1))}`:'';
+ return `<li>${heading}<span>${detail.kind==='feature'&&conflict.relatedTask?`${esc(conflict.task.title)} · `:''}${esc(conflict.message)}</span><small>${esc([context,dates+lastDate].filter(Boolean).join(' · '))}</small></li>`;
+}
 function itemPopupMarkup(detail){
  const states={scheduled:'Scheduled',unestimated:'Needs estimate',paused:'Paused',blocked:'Blocked',completed:'Completed',empty:'No sub-items'},conflicts=itemPopup.expanded?detail.conflicts:detail.conflicts.slice(0,2),issues=itemPopup.expanded?detail.issues:detail.issues.slice(0,2);
  const days=value=>value===null?'Not scheduled':`${num(value,2)} days`;
- return `<header class="item-popup-head"><div><span class="item-popup-kind">${detail.kind==='feature'?'WORK ITEM':'SUB-ITEM'} · ${esc(states[detail.state])}</span><h2>${esc(detail.title)}</h2>${detail.kind==='task'?`<p class="item-popup-owner">${esc([taskRole(getTask(detail.id)),personFullName(getTask(detail.id).assignee)].filter(Boolean).join(' · '))}</p>`:''}</div><button class="icon-action" data-action="close-item-popup" aria-label="Close item breakdown">${icon('close',18)}</button></header><div class="item-popup-body"><div class="item-popup-primary">${popupMetric('estimate','Estimate',detail.estimate===null?'Not estimated':`${num(detail.estimate,2)} ${detail.estimateUnit}`,detail.estimateManual?'Manual estimate':detail.estimate===null?`${num(detail.knownEstimate,2)} ${detail.estimateUnit} estimated so far`:'')}${popupMetric('calendar','Calendar duration',days(detail.calendarDays),detail.start&&detail.end?`${dmy(detail.start)} – ${dmy(detail.end)}${detail.endFraction===.5?' · half-day finish':''}${detail.dateMode==='manual'?' · manual window':''}`:'Finish date needs an estimate')}</div><section class="item-popup-section"><h3>Time breakdown</h3>${popupMetric('meetings','Recurring meetings',detail.meetingMinutes===null&&detail.state==='completed'?'Not tracked':formatMeetingTime(detail.meetingMinutes),detail.meetingUnit==='person-minutes'?'Combined attendee time; each person counted once per day':'Exact scheduled minutes, excluding non-working time')}<div class="item-popup-away">${detail.timeAway.map(part=>popupMetric(part.kind,part.label,part.days===null?'Not tracked':`${num(part.days,2)} ${part.unit}`)).join('')}</div></section>${detail.conflicts.length?`<section class="item-popup-section item-popup-conflicts"><h3>Conflicts <span>${detail.conflicts.length}</span></h3><ul class="item-conflict-list">${conflicts.map(conflict=>`<li><strong>${esc(conflict.relatedTask?.title||conflict.task.title)}</strong><span>${detail.kind==='feature'&&conflict.relatedTask?`${esc(conflict.task.title)} · `:''}${esc(conflict.message)}</span><small>${esc([conflict.relatedTask?.featureTitle||conflict.task.featureTitle,conflict.relatedTask?.role||conflict.task.role,conflict.relatedTask?.assigneeName||conflict.task.assigneeName].filter(Boolean).join(' · '))}${conflict.dates.length?` · ${esc(conflict.dates.length===1?dmy(conflict.dates[0]):`${dmy(conflict.dates[0])} – ${dmy(conflict.dates.at(-1))}`)}`:''}</small></li>`).join('')}</ul>${detail.conflicts.length>2?`<button class="item-popup-more" data-action="toggle-item-conflicts">${itemPopup.expanded?'Show less':`Show more (${detail.conflicts.length-2})`}</button>`:''}</section>`:'<p class="item-popup-clear">No scheduling conflicts</p>'}${detail.issues.length?`<section class="item-popup-section"><h3>Needs attention</h3><ul class="item-popup-notes">${issues.map(issue=>`<li><strong>${esc(issue.task.title)}</strong> — ${esc(issue.message)}</li>`).join('')}</ul>${detail.issues.length>2?`<button class="item-popup-more" data-action="toggle-item-conflicts">${itemPopup.expanded?'Show fewer sub-items':`Show more sub-items (${detail.issues.length-2})`}</button>`:''}</section>`:''}${detail.notes.length?`<ul class="item-popup-notes">${detail.notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}</div><footer class="item-popup-foot"><button class="btn sm" data-action="popup-open-details">Open details ${icon('chevron',12)}</button><span>↓ to interact · Esc to close</span></footer>`;
+ return `<header class="item-popup-head"><div><span class="item-popup-kind">${detail.kind==='feature'?'WORK ITEM':'SUB-ITEM'} · ${esc(states[detail.state])}</span><h2>${esc(detail.title)}</h2>${detail.kind==='task'?`<p class="item-popup-owner">${esc([taskRole(getTask(detail.id)),personFullName(getTask(detail.id).assignee)].filter(Boolean).join(' · '))}</p>`:''}</div><button class="icon-action" data-action="close-item-popup" aria-label="Close item breakdown">${icon('close',18)}</button></header><div class="item-popup-body"><div class="item-popup-primary">${popupMetric('estimate','Estimate',detail.estimate===null?'Not estimated':`${num(detail.estimate,2)} ${detail.estimateUnit}`,detail.estimateManual?'Manual estimate':detail.estimate===null?`${num(detail.knownEstimate,2)} ${detail.estimateUnit} estimated so far`:'')}${popupMetric('calendar','Calendar duration',days(detail.calendarDays),detail.start&&detail.end?`${dmy(detail.start)} – ${dmy(detail.end)}${detail.endFraction===.5?' · half-day finish':''}${detail.dateMode==='manual'?' · manual window':''}`:'Finish date needs an estimate')}</div><section class="item-popup-section"><h3>Time breakdown</h3>${popupMetric('meetings','Recurring meetings',detail.meetingMinutes===null&&detail.state==='completed'?'Not tracked':formatMeetingTime(detail.meetingMinutes),detail.meetingUnit==='person-minutes'?'Combined attendee time; each person counted once per day':'Exact scheduled minutes, excluding non-working time')}<div class="item-popup-away">${detail.timeAway.map(part=>popupMetric(part.kind,part.label,part.days===null?'Not tracked':`${num(part.days,2)} ${part.unit}`)).join('')}</div></section>${detail.conflicts.length?`<section class="item-popup-section item-popup-conflicts"><h3>Conflicts <span>${detail.conflicts.length}</span></h3><ul class="item-conflict-list">${conflicts.map(conflict=>popupConflictMarkup(detail,conflict)).join('')}</ul>${detail.conflicts.length>2?`<button class="item-popup-more" data-action="toggle-item-conflicts">${itemPopup.expanded?'Show less':`Show more (${detail.conflicts.length-2})`}</button>`:''}</section>`:'<p class="item-popup-clear">No scheduling conflicts</p>'}${detail.issues.length?`<section class="item-popup-section"><h3>Needs attention</h3><ul class="item-popup-notes">${issues.map(issue=>`<li><strong>${esc(issue.task.title)}</strong> — ${esc(issue.message)}</li>`).join('')}</ul>${detail.issues.length>2?`<button class="item-popup-more" data-action="toggle-item-conflicts">${itemPopup.expanded?'Show fewer sub-items':`Show more sub-items (${detail.issues.length-2})`}</button>`:''}</section>`:''}${detail.notes.length?`<ul class="item-popup-notes">${detail.notes.map(note=>`<li>${esc(note)}</li>`).join('')}</ul>`:''}</div><footer class="item-popup-foot"><button class="btn sm" data-action="popup-open-details">Open details ${icon('chevron',12)}</button><span>↓ to interact · Esc to close</span></footer>`;
+}
+function jumpToConflict(kind,id){
+ const item=kind==='feature'?getFeature(id):getTask(id);
+ if(!item)return;
+ const featureId=kind==='feature'?id:item.featureId;
+ const scheduled=kind==='feature'?computed.featureInfo[id]:computed.schedule[id];
+ view.roadmapConflict={kind,id,featureId};
+ view.scaleFocusDate=scheduled?.start==null?item.start:fromDay(scheduled.start);
+ view.scrollToStart=true;
+ render();
+
+ const scroller=$('#ganttScroller'),row=$(`[data-row-${kind}="${id}"]`);
+ if(!scroller||!row)return;
+ const bounds=scroller.getBoundingClientRect(),rowBounds=row.getBoundingClientRect();
+ const headerHeight=$('.gantt-header').getBoundingClientRect().height;
+ const rowsHeight=scroller.clientHeight-headerHeight;
+ scroller.scrollTop+=rowBounds.top-bounds.top-headerHeight-(rowsHeight-rowBounds.height)/2;
+ const name=row.querySelector('.work-name');
+ name.tabIndex=-1;
+ itemPopupIgnoreFocus=name;
+ name.focus({preventScroll:true});
 }
 function positionItemPopup(){
  const panel=$('[data-item-popup]');if(!panel||!itemPopup?.target.isConnected)return;
@@ -438,7 +472,7 @@ function storyItemsFromForm(F,featureId,fallbackTitle,start){
 }
 function storyRolesInspector(task){const roles=storyRoleIds(task,data);return `<section class="drawer-section" data-story-roles><div class="section-head">Sub-item roles<button class="mini-btn" data-action="add-story-roles" data-id="${task.id}" ${data.roles.every(r=>roles.has(r.id))?'disabled':''}>+ Add roles</button></div>${storyWorkItems(task,data).map(t=>`<div class="metric-row"><button class="inspector-task-link" data-action="drawer-task" data-id="${t.id}">${esc(taskRole(t)||'No role yet')}</button><span>${t.effort?num(t.effort,2)+'d est.':'Not estimated'}</span></div>`).join('')}</section>`;}
 function revealStory(feature,start){
- feature.collapsed=false;view.modal=null;view.drawer=null;view.page='timeline';view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;view.showOnlyRisks=false;
+ feature.collapsed=false;view.modal=null;view.drawer=null;view.page='timeline';view.roadmapConflict=null;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;view.showOnlyRisks=false;
  view.scaleFocusDate=start;view.rangeStart=alignScaleStart(start,view.scale);view.scrollToStart=true;
 }
 
@@ -466,6 +500,11 @@ function roleFilterId(task){if(roleById(task.roleId))return task.roleId;const as
 function filterOptions(kind){if(kind==='people')return [...data.people.map(person=>[person.id,person.name]),['','Unassigned']];if(kind==='roles')return [...data.roles.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(role=>[role.id,role.name]),['','No role']];return [...new Set([...platformNames(),...data.tasks.map(task=>task.platform)].filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>[value,value]);}
 function filterKey(kind){return kind==='people'?'filterPeople':kind==='roles'?'filterRoles':'filterPlatforms';}
 function selectedFilters(kind){return view[filterKey(kind)];}
+function setRoadmapFilter(kind,values){
+ view[filterKey(kind)]=values;
+ filteredCollapsedIds.clear();
+ view.roadmapConflict=null;
+}
 function filterTrigger(kind){
  const selected=selectedFilters(kind),options=filterOptions(kind),all=kind==='people'?'All people':kind==='roles'?'All roles':'All platforms',label=kind==='people'?'Filter by team member':kind==='roles'?'Filter by role':'Filter by platform';
  const names=selected.map(value=>options.find(([id])=>id===value)?.[1]||value),summary=names.length===1?names[0]:names.length?`${names.length} ${kind}`:all;
@@ -505,8 +544,15 @@ function isRoadmapSelected(kind,item){return view[selectionKey(kind)].includes(i
 function rowSelectionCheckbox(kind,item){return `<label class="row-selection"><input type="checkbox" data-row-select="${kind}" data-id="${item.id}" aria-label="Select ${kind==='feature'?'work item':'sub-item'} ${esc(item.title)}${kind==='task'?' · '+esc(taskRole(item)||'No role'):''}" ${isRoadmapSelected(kind,item)?'checked':''}></label>`;}
 function toggleRoadmapSelection(kind,id){if(!(kind==='feature'?getFeature(id):getTask(id)))return;const key=selectionKey(kind);view[key]=view[key].includes(id)?view[key].filter(value=>value!==id):[...view[key],id];view.drawer=null;view.linkSource=null;view.linkDrag=null;view.selectedLink=null;render();focusRoadmapItem(kind,id);}
 function matchesRoadmapFilters(t){return (!view.filterPeople.length||view.filterPeople.includes(t.assignee))&&(!view.filterRoles.length||view.filterRoles.includes(roleFilterId(t)))&&(!view.filterPlatforms.length||view.filterPlatforms.includes(t.platform));}
-function visibleRoadmapFeatures(){return data.features.filter(f=>(!view.showOnlyRisks||computed.featureInfo[f.id].atRisk)&&(!isFiltered()||matchingTasks(f.id).length||Boolean(standaloneFeatureTask(data,f)&&matchesRoadmapFilters(standaloneFeatureTask(data,f)))));}
-function visibleRoadmapTasks(){return visibleRoadmapFeatures().flatMap(f=>f.collapsed?[]:matchingTasks(f.id));}
+function visibleRoadmapFeatures(){return data.features.filter(f=>f.id===view.roadmapConflict?.featureId||(
+ (!view.showOnlyRisks||computed.featureInfo[f.id].atRisk)&&
+ (!isFiltered()||matchingTasks(f.id).length||Boolean(standaloneFeatureTask(data,f)&&matchesRoadmapFilters(standaloneFeatureTask(data,f))))
+ ));}
+function featureIsCollapsed(feature){
+ if(view.roadmapConflict?.kind==='task'&&view.roadmapConflict.featureId===feature.id)return false;
+ return isFiltered()?filteredCollapsedIds.has(feature.id):feature.collapsed;
+}
+function visibleRoadmapTasks(){return visibleRoadmapFeatures().flatMap(f=>featureIsCollapsed(f)?[]:matchingTasks(f.id));}
 function selectionToolbar(){
  if(!view.selectionMode)return '';
  const {featureIds,taskIds}=currentRoadmapSelection(),features=featureIds.length,tasks=taskIds.length;
@@ -520,7 +566,12 @@ function timelineView(){const filtered=isFiltered();
  </div>${selectionToolbar()}${renderGantt()}</section>`;
 }
 function isFiltered(){return Boolean(view.filterPeople.length||view.filterRoles.length||view.filterPlatforms.length)}
-function matchingTasks(featureId){return data.tasks.filter(t=>t.featureId===featureId&&matchesRoadmapFilters(t))}
+function matchingTasks(featureId){return data.tasks.filter(t=>t.featureId===featureId&&(
+ matchesRoadmapFilters(t)||(view.roadmapConflict?.kind==='task'&&view.roadmapConflict.id===t.id)
+ ));}
+function conflictRowClass(kind,id){
+ return view.roadmapConflict?.kind===kind&&view.roadmapConflict.id===id?'roadmap-focus-row':'';
+}
 function grouping(start,count,kind){let segments=[],last=null;for(let i=0;i<count;i++){let stamp=start+i,dt=new Date(stamp*DAY),year=dt.getUTCFullYear(),mon=dt.getUTCMonth(),key='',label='';
  if(kind==='decade'){let decade=Math.floor(year/10)*10;key=''+decade;label=decade+'–'+(decade+9)}
  else if(kind==='year'){key=''+year;label=''+year}
@@ -615,7 +666,8 @@ function featureRow(f,visibleCount=null){let info=computed.featureInfo[f.id],tas
  let bar='';if(info.end!==null){let l=leftPct(info.start),w=widthSpan(info.start,info.end,info.endFraction??1);bar=`<div class="feature-bar ${noTimeMix?'no-time-mix':''} ${w<64?'narrow-bar':''} ${info.atRisk?'risk':''} ${count===0&&!standalone?'empty':''} ${info.pausedCount?'has-paused':''}" style="left:${l}px;width:${w}px;--color:${f.color}" data-feature="${f.id}" tabindex="0" role="button" aria-label="Move work item ${esc(f.title)}" data-action="drawer-feature" data-id="${f.id}" data-item-summary="${esc(f.title)} · ${esc(effortText)} · ${info.end!==null?calendarSpan(info):0} calendar days · ${noTimeMix?'No scheduled work inside this date window':'Color proportions show accounted time across active work items'}">${capacityBand(mix)}${info.pausedCount?`<span class="epic-paused-marker" role="img" aria-label="${info.pausedCount} paused sub-item${info.pausedCount===1?'':'s'}">${icon('pause',11)}<span>${info.pausedCount}</span></span>`:''}${!info.allDone?resizeHandles('feature',f):''}${barLabel(f.title,standalone?taskRole(standalone):uniqueLabels(taskList.map(taskRole)),info.needsEstimate&&!effort.manual?null:effort.total,calendarSpan(info),standalone?personFullName(f.assignee):uniqueLabels(taskList.map(t=>personFullName(t.assignee))))}</div>`}
  else if(!count){let l=leftPct(info.start),w=widthSpan(info.start,asDay(f.baseline));bar=`<div class="feature-bar empty" style="left:${l}px;width:${w}px" data-action="drawer-feature" data-id="${f.id}" data-item-summary="Add an estimate or sub-items">${info.needsEstimate?'Add work item estimate':'Add estimate or sub-items'} · target ${dmy(f.baseline)}</div>`}
  else if(info.blocked)bar=`<div class="bar-placeholder ${info.pausedCount?'has-paused':''}" style="left:${Math.max(0,leftPct(info.start))}px">${icon(info.needsEstimate?'info':'pause',13)} ${info.needsEstimate?'Add estimates to forecast':'Awaiting resumption · TBD'}</div>`;
- return `<div class="gantt-row feature ${isRoadmapSelected('feature',f)?'row-selected':''}" data-row-feature="${f.id}"><div class="meta">${rowGrip('feature',f)}<button class="chevron" data-action="collapse" data-id="${f.id}" title="Collapse / expand">${icon(f.collapsed?'chevron':'chevrondown',14)}</button><span class="feature-icon" style="background:${f.color}1d;color:${f.color}">${icon('grid',15)}</span><div class="work-name" data-action="drawer-feature" data-id="${f.id}"><strong>${esc(f.title)}</strong><small data-item-summary="${String(effort.total)} work days of effort${effort.manual?' (manual estimate)':' from work items'} · Baseline ${dmy(f.baseline)}"><span class="work-item-status-text ${status}" data-feature-status="${f.id}">${esc(statusLabels[status])}</span> · ${standalone?'Standalone work item':visibleCount!==null?`${visibleCount} of ${count} sub-items`:`${count} sub-items`} · <span data-feature-effort="${f.id}">${esc(effortText)}</span>${info.end!==null?` · ${calendarSpan(info)}d calendar`: ""} · Baseline ${dmy(f.baseline)}</small></div>${pills}${!count?inlineFeatureAssignee(f):''}<span class="meta-mini">${text}</span><button class="more-button story-add-button" data-action="open-story" data-id="${f.id}" data-item-summary="Add sub-item" aria-label="Add sub-item to ${esc(f.title)}">${icon('plus',14)}</button></div><div class="track">${shades(standalone?.assignee)}${view.scale==='day'||view.scale==='week'?conflicts.map(date=>`<div class="shade overload" style="left:${leftPct(asDay(date))}px;width:${view.zoom}px" title="Overbooked: ${date}"></div>`).join(''):''}${bar}</div></div>`}
+ const collapsed=featureIsCollapsed(f);
+ return `<div class="gantt-row feature ${isRoadmapSelected('feature',f)?'row-selected':''} ${conflictRowClass('feature',f.id)}" data-row-feature="${f.id}"><div class="meta">${rowGrip('feature',f)}<button class="chevron" data-action="collapse" data-id="${f.id}" title="Collapse / expand" aria-expanded="${!collapsed}">${icon(collapsed?'chevron':'chevrondown',14)}</button><span class="feature-icon" style="background:${f.color}1d;color:${f.color}">${icon('grid',15)}</span><div class="work-name" data-action="drawer-feature" data-id="${f.id}"><strong>${esc(f.title)}</strong><small data-item-summary="${String(effort.total)} work days of effort${effort.manual?' (manual estimate)':' from work items'} · Baseline ${dmy(f.baseline)}"><span class="work-item-status-text ${status}" data-feature-status="${f.id}">${esc(statusLabels[status])}</span> · ${standalone?'Standalone work item':visibleCount!==null?`${visibleCount} of ${count} sub-items`:`${count} sub-items`} · <span data-feature-effort="${f.id}">${esc(effortText)}</span>${info.end!==null?` · ${calendarSpan(info)}d calendar`: ""} · Baseline ${dmy(f.baseline)}</small></div>${pills}${!count?inlineFeatureAssignee(f):''}<span class="meta-mini">${text}</span><button class="more-button story-add-button" data-action="open-story" data-id="${f.id}" data-item-summary="Add sub-item" aria-label="Add sub-item to ${esc(f.title)}">${icon('plus',14)}</button></div><div class="track">${shades(standalone?.assignee)}${view.scale==='day'||view.scale==='week'?conflicts.map(date=>`<div class="shade overload" style="left:${leftPct(asDay(date))}px;width:${view.zoom}px" title="Overbooked: ${date}"></div>`).join(''):''}${bar}</div></div>`}
 const BAR_FIELDS=[['title','Name'],['role','Role'],['devEffort','Estimate'],['calendarEffort','Calendar effort'],['assignee','Assignee full name']];
 function barFields(){return data.settings.barFields??['title','role'];}
 function personFullName(id){const person=getPerson(id);return person?[person.firstName,person.lastName].filter(Boolean).join(' ').trim()||person.name:'Unassigned';}
@@ -649,7 +701,7 @@ function taskRow(t){let info=computed.schedule[t.id],mix=taskBreakdown(t),conf=c
  let helper=t.status==='hold'?'Paused':info.needsEstimate?'Needs estimate':info.blocked?'Blocked':info.end!==null?dmy(fromDay(info.end)):'—';
  let circle=t.status==='done'?`<span class="status-circle done">${icon('check',10)}</span>`:t.status==='hold'?`<span class="status-circle hold">${icon('pause',10)}</span>`:`<span class="status-circle ${t.status==='progress'?'progress':''}"></span>`;
  let bad=conf.length?`<span title="Conflicting capacity on ${conf.length} day(s)" style="color:#e27f8e">${icon('warning',13)}</span>`:'';
- return `<div class="gantt-row ${isRoadmapSelected('task',t)?'row-selected':''}" data-row-task="${t.id}" data-parent-feature="${t.featureId}"><div class="meta">${rowGrip('task',t)}<span class="task-indent"></span>${circle}<div class="work-name" data-action="drawer-task" data-id="${t.id}"><strong>${esc(t.title)}</strong><small>${esc(roleById(t.roleId)?.name||t.platform||'No role')} · ${t.effort===0?'Not estimated':String(t.effort)+'d effort'}${info.end!==null?` · ${calendarSpan(info)}d calendar`: ""} ${t.dependsOn?.length?' · '+t.dependsOn.length+' dep.':''}</small></div>${bad}${inlineAssignee(t)}<span class="meta-mini">${helper}</span><button class="more-button" data-action="drawer-task" data-id="${t.id}" data-item-summary="Edit sub-item">${icon('more',15)}</button></div><div class="track">${shades(t.assignee)}${view.scale==='day'||view.scale==='week'?conf.map(s=>`<div class="shade overload" style="left:${leftPct(asDay(s))}px;width:${view.zoom}px" title="Overbooked: ${s}"></div>`).join(''):''}${bar}${info.needsEstimate?'':dependencyHandles(t,l,width)}</div></div>`}
+ return `<div class="gantt-row ${isRoadmapSelected('task',t)?'row-selected':''} ${conflictRowClass('task',t.id)}" data-row-task="${t.id}" data-parent-feature="${t.featureId}"><div class="meta">${rowGrip('task',t)}<span class="task-indent"></span>${circle}<div class="work-name" data-action="drawer-task" data-id="${t.id}"><strong>${esc(t.title)}</strong><small>${esc(roleById(t.roleId)?.name||t.platform||'No role')} · ${t.effort===0?'Not estimated':String(t.effort)+'d effort'}${info.end!==null?` · ${calendarSpan(info)}d calendar`: ""} ${t.dependsOn?.length?' · '+t.dependsOn.length+' dep.':''}</small></div>${bad}${inlineAssignee(t)}<span class="meta-mini">${helper}</span><button class="more-button" data-action="drawer-task" data-id="${t.id}" data-item-summary="Edit sub-item">${icon('more',15)}</button></div><div class="track">${shades(t.assignee)}${view.scale==='day'||view.scale==='week'?conf.map(s=>`<div class="shade overload" style="left:${leftPct(asDay(s))}px;width:${view.zoom}px" title="Overbooked: ${s}"></div>`).join(''):''}${bar}${info.needsEstimate?'':dependencyHandles(t,l,width)}</div></div>`}
 function resizeHandles(kind,item){return ['start','end'].map(edge=>`<button class="bar-resize-handle ${edge}" data-action="resize-bar" data-resize-kind="${kind}" data-resize-edge="${edge}" data-id="${item.id}" aria-label="Resize ${edge} of ${esc(item.title)}" title="Drag to resize ${edge}. Arrow keys also resize; Escape cancels."></button>`).join('')}
 function dependencyHandles(t,left,width){return `<button class="dependency-handle from" style="left:${left+width+2}px" data-action="link-from" data-id="${t.id}" aria-label="Connect from ${esc(t.title)} · ${esc(t.platform)}" title="Drag to a dependent work item">○</button><button class="dependency-handle to" style="left:${Math.max(2,left-12)}px" data-link-anchor="${left}" data-action="link-to" data-id="${t.id}" aria-label="Connect to ${esc(t.title)} · ${esc(t.platform)}" title="Link a predecessor; date movement follows General settings">○</button>`}
 function addMapDependency(sourceId,targetId){
@@ -686,7 +738,7 @@ function ganttOverlay(){let arr=[],range=asDay(view.rangeStart),max=range+view.d
  return arr.join('')}
 function renderGantt(){
  let list=visibleRoadmapFeatures();
- let rows=list.flatMap(f=>{let tasks=matchingTasks(f.id);return [featureRow(f,isFiltered()?tasks.length:null),...(f.collapsed?[]:tasks.map(taskRow))]});
+ let rows=list.flatMap(f=>{let tasks=matchingTasks(f.id);return [featureRow(f,isFiltered()?tasks.length:null),...(featureIsCollapsed(f)?[]:tasks.map(taskRow))]});
  let filtered=isFiltered()||view.showOnlyRisks;
  let empty=`<div class="empty-message roadmap-empty-state"><span class="roadmap-empty-symbol" aria-hidden="true">${icon(filtered?'search':'layers',26)}</span><h3>${filtered?'No matching items':'Start with your first work item'}</h3><p>${filtered?'Try clearing the filters or choosing different people, roles or platforms.':'Add an outcome or initiative, then break it into smaller sub-items. Estimates work even before you build your team.'}</p>${filtered?'<button class="btn sm" data-action="clear-filters">Clear filters</button>':`<button class="btn primary" data-action="open-feature">${icon('plus',15)} Create work item</button><small>Start with a name. Add details as your plan takes shape.</small>`}</div>`;
  return `<div class="gantt-scroller ${rows.length?'':'roadmap-is-empty'}" id="ganttScroller" tabindex="0" role="region" aria-label="Roadmap timeline. Scroll left or right to browse dates."><div class="gantt-canvas scale-${view.scale} ${view.selectionMode?'selecting':''}" data-range-start="${view.rangeStart}" data-range-days="${view.days}" style="--total-days:${view.days};--cell:${view.zoom}px;min-width:calc(var(--meta-w) + ${view.days*view.zoom}px)">${headings()}${rows.join('')||empty}${ganttOverlay()}<svg class="dependency-layer" aria-label="Work item dependencies"></svg></div></div>${capacityLegend()}${view.linkSource?'<div class="map-link-notice" role="status">Choose a target connector. Escape cancels.</div>':''}${view.selectedLink?'<button class="map-link-remove btn sm danger" data-action="remove-link">Remove selected dependency</button>':''}`;
@@ -925,7 +977,7 @@ function applyForm(form){let m=view.modal;const F=new FormData(form),g=k=>F.get(
   change(()=>{
    const position=workspace.projects.indexOf(project);workspace.projects=workspace.projects.filter(p=>p.id!==project.id);
    const next=workspace.projects[Math.min(position,workspace.projects.length-1)];workspace.activeId=next?.id||null;data=next?.data||newProjectData();
-   clearRoadmapSelection();Object.assign(view,{page:'timeline',iteration:data.iterations[0]?.id,setupStep:next?.onboardingStep||0,drawer:null,modal:null,filterPeople:[],filterRoles:[],filterPlatforms:[],filterMenu:null,showOnlyRisks:false,drag:null,rowDrag:null,linkSource:null,linkDrag:null,selectedLink:null,rangeStart:alignScaleStart(today(),view.scale),scaleFocusDate:today(),scrollToStart:true});
+   clearRoadmapSelection();Object.assign(view,{page:'timeline',iteration:data.iterations[0]?.id,setupStep:next?.onboardingStep||0,drawer:null,modal:null,filterPeople:[],filterRoles:[],filterPlatforms:[],filterMenu:null,showOnlyRisks:false,drag:null,rowDrag:null,linkSource:null,linkDrag:null,selectedLink:null,rangeStart:alignScaleStart(today(),view.scale),scaleFocusDate:today(),scrollToStart:true,roadmapConflict:null});
   },'Project deleted');
  }else if(m.type==='bulk-status'){
   const status=g('bulkStatus');if(!view.selectionMode||!Object.hasOwn(statusLabels,status))return;
@@ -1063,12 +1115,13 @@ listen(root,'click',e=>{
  let el=e.target.closest('[data-action]');if(!el)return;
  let action=el.dataset.action,id=el.dataset.id;
  // Filters remain usable immediately after a map drag or its cancellation.
- if(Date.now()-lastDragAt<260&&!['toggle-filter','clear-filter','close-filter','clear-filters','toggle-item-conflicts','close-item-popup','popup-open-details','select-visible-items','clear-roadmap-selection','bulk-delete','bulk-status'].includes(action))return;
+ if(Date.now()-lastDragAt<260&&!['toggle-filter','clear-filter','close-filter','clear-filters','toggle-item-conflicts','close-item-popup','jump-to-conflict','popup-open-details','select-visible-items','clear-roadmap-selection','bulk-delete','bulk-status'].includes(action))return;
  if(view.linkSource&&action==='drawer-task'){addMapDependency(view.linkSource,id);return;}
  if(action==='modal-backdrop'&&e.target!==el)return;
  switch(action){
  case 'toggle-item-conflicts':if(itemPopup){itemPopup.expanded=!itemPopup.expanded;renderItemPopup();$('[data-action=toggle-item-conflicts]')?.focus({preventScroll:true});}break;
  case 'close-item-popup':hideItemPopup(true);break;
+ case 'jump-to-conflict':jumpToConflict(el.dataset.kind,id);break;
  case 'popup-open-details':if(itemPopup){const {kind,id}=itemPopup;openDrawer(kind,id);}break;
  case 'open-poker':persist();callbacks.onPoker?.(currentProject().id);break;
  case 'logout':callbacks.onLogout();break;
@@ -1091,9 +1144,9 @@ listen(root,'click',e=>{
  }
  case 'toggle-sidebar':view.sidebarHidden=!view.sidebarHidden;saveUiPreferences();render();break;
  case 'toggle-filter':view.filterMenu=view.filterMenu===id?null:id;render();if(view.filterMenu)$('.roadmap-filter-popover input,.roadmap-filter-popover button')?.focus({preventScroll:true});else $(`[data-action="toggle-filter"][data-id="${id}"]`)?.focus({preventScroll:true});break;
- case 'clear-filter':view[filterKey(id)]=[];render();$('.roadmap-filter-popover [data-action="clear-filter"]')?.focus({preventScroll:true});break;
+ case 'clear-filter':setRoadmapFilter(id,[]);render();$('.roadmap-filter-popover [data-action="clear-filter"]')?.focus({preventScroll:true});break;
  case 'close-filter':closeFilterMenu(true);break;
- case 'clear-filters':view.showOnlyRisks=false;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;render();break;
+ case 'clear-filters':view.showOnlyRisks=false;view.roadmapConflict=null;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null;render();break;
  case 'new-project':openModal('new-project');break;
  case 'projects':openModal('projects');break;
  case 'switch-project':switchProject(id);break;
@@ -1119,7 +1172,17 @@ listen(root,'click',e=>{
   change(()=>{data.people=data.people.filter(x=>x.id!==id);data.meetings.forEach(mt=>mt.attendees=(mt.attendees||[]).filter(x=>x!==id));data.leave=data.leave.filter(x=>x.person!==id);data.tasks.forEach(t=>{if(t.assignee===id)t.assignee=''});data.features.forEach(f=>{if(f.assignee===id)f.assignee=''});data.iterations.forEach(i=>delete i.overrides[id])},'Team member removed');break;
  }
  case 'page':clearRoadmapSelection();view.linkSource=null;view.linkDrag=null;view.selectedLink=null;view.page=id;view.drawer=null;view.modal=null;saveUiPreferences();render();break;
- case 'collapse':change(()=>{let f=getFeature(id);if(f)f.collapsed=!f.collapsed});break;
+ case 'collapse':{
+  const feature=getFeature(id);if(!feature)break;
+  const collapsed=!featureIsCollapsed(feature);
+  if(collapsed&&view.roadmapConflict?.featureId===id)view.roadmapConflict=null;
+  if(isFiltered()){
+   if(collapsed)filteredCollapsedIds.add(id);else filteredCollapsedIds.delete(id);
+   render();
+  }else if(feature.collapsed!==collapsed)change(()=>feature.collapsed=collapsed);
+  else render();
+  break;
+ }
  case 'drawer-feature':openDrawer('feature',id);break;
  case 'drawer-task':openDrawer('task',id);break;
  case 'drawer-milestone':openDrawer('milestone',id);$('.drawer-header button')?.focus();break;
@@ -1170,7 +1233,7 @@ listen(root,'click',e=>{
  case 'today':view.scaleFocusDate=today();view.rangeStart=alignScaleStart(today(),view.scale);view.scrollToStart=true;render();break;
  case 'prev':moveTimeline(-1);break;
  case 'next':moveTimeline(1);break;
- case 'riskfilter':view.showOnlyRisks=!view.showOnlyRisks;render();break;
+ case 'riskfilter':view.roadmapConflict=null;view.showOnlyRisks=!view.showOnlyRisks;render();break;
  case 'apply-holiday-calendar':void holidayController.apply();break;
  case 'refresh-holiday-calendar':void holidayController.refresh(true);break;
  case 'close-drawer':closeDrawer();break;
@@ -1192,7 +1255,7 @@ listen(root,'click',e=>{
  case 'import':$('#jsonImport')?.click();break;
  case 'delete-project':if(currentProject())openModal('delete-project',{projectId:workspace.activeId});break;
  case 'reset':openModal('reset');break;
- case 'reset-confirm':change(()=>{clearRoadmapSelection();data=newProjectData();holidayController.reset();view.modal=null;view.drawer=null;view.page='timeline';view.iteration=data.iterations[0].id;view.rangeStart=alignScaleStart(today(),view.scale);view.scaleFocusDate=today();view.scrollToStart=true;view.showOnlyRisks=false;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null},'Project reset');break;
+ case 'reset-confirm':change(()=>{clearRoadmapSelection();data=newProjectData();holidayController.reset();view.modal=null;view.drawer=null;view.page='timeline';view.iteration=data.iterations[0].id;view.rangeStart=alignScaleStart(today(),view.scale);view.scaleFocusDate=today();view.scrollToStart=true;view.showOnlyRisks=false;view.roadmapConflict=null;view.filterPeople=[];view.filterRoles=[];view.filterPlatforms=[];view.filterMenu=null},'Project reset');break;
  default:break;
  }
 });
@@ -1236,7 +1299,7 @@ listen(root,'change',e=>{
   const kind=target.dataset.filterKind,key=filterKey(kind);
   if(!filterOptions(kind).some(([value])=>value===target.value))return;
   const top=$('.filter-options')?.scrollTop||0;
-  view[key]=target.checked?[...new Set([...view[key],target.value])]:view[key].filter(value=>value!==target.value);
+  setRoadmapFilter(kind,target.checked?[...new Set([...view[key],target.value])]:view[key].filter(value=>value!==target.value));
   render();const list=$('.filter-options');if(list)list.scrollTop=top;
   $$('.roadmap-filter-popover input').find(input=>input.value===target.value)?.focus({preventScroll:true});return;
  }

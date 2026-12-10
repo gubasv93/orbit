@@ -241,10 +241,10 @@
 .planner-root :is(.task-bar.dragging,.feature-bar.dragging,.task-bar.resizing,.feature-bar.resizing,.feature-bar[data-feature]:focus-visible) { outline-color: var(--ui-focus); }
 .planner-root .bar-resize-handle:after { border-color: var(--ui-text); }
 .planner-root .bar-resize-preview { background: var(--ui-primary); color: var(--ui-on-primary); box-shadow: var(--ui-shadow); }
-.planner-root .gantt-row.row-selected > .meta,.planner-root .poker-focus-row > .meta { background: var(--ui-accent-soft); }
+.planner-root .gantt-row.row-selected > .meta,.planner-root :is(.poker-focus-row,.roadmap-focus-row) > .meta { background: var(--ui-accent-soft); }
 .planner-root .gantt-row.row-selected > .track { background-color: var(--ui-accent-soft); box-shadow: inset 0 0 0 1px var(--ui-focus); }
-.planner-root .poker-focus-row > .meta { box-shadow: inset 3px 0 var(--ui-accent); }
-.planner-root .poker-focus-row > .track { box-shadow: inset 0 0 0 2px var(--ui-focus); }
+.planner-root :is(.poker-focus-row,.roadmap-focus-row) > .meta { box-shadow: inset 3px 0 var(--ui-accent); }
+.planner-root :is(.poker-focus-row,.roadmap-focus-row) > .track { box-shadow: inset 0 0 0 2px var(--ui-focus); }
 .planner-root .bulk-selection-toolbar { background: var(--ui-accent-soft); border-color: var(--ui-border); }
 .planner-root .bulk-selection-toolbar > [role=status] { color: var(--ui-accent); }
 

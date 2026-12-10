@@ -3,6 +3,7 @@ import {test,expect,type BrowserContext,type Page} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {projectData} from '../fixtures';
 import type {Workspace} from '../../src/lib/schema';
+import {setRoadmapFilter} from './filters';
 
 test.skip(process.env.ORBIT_E2E_AUTH!=='1','Requires the disposable real-auth backend.');
 const origin=process.env.E2E_BASE_URL||'http://localhost:3000';let context:BrowserContext;
@@ -123,5 +124,36 @@ test.describe.serial('readable captions and roadmap bulk selection',()=>{
   }
   const bar=page.locator('.task-bar[data-task=t1]'),bounds=await bar.boundingBox();if(!bounds)throw new Error('Missing task bar');await page.keyboard.down('Control');await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width/2+36,bounds.y+bounds.height/2,{steps:5});await page.mouse.up();await page.keyboard.up('Control');await expect(row(page,'task','t1')).toBeChecked();expect((await snapshot()).workspace).toEqual(before.workspace);expect((await snapshot()).revision).toBe(before.revision);await page.keyboard.press('Escape');await expect(selection(page)).toHaveCount(0);
   await page.locator('[data-row-task=t1] .more-button').click({modifiers:['Control']});await expect(page.locator('.drawer')).toBeVisible();await expect(selection(page)).toHaveCount(0);await page.keyboard.press('Escape');await page.locator('.task-bar[data-task=t1]').click();await expect(page.locator('.drawer')).toBeVisible();await expect(selection(page)).toHaveCount(0);expect((await snapshot()).workspace).toEqual(before.workspace);await page.close();
+ });
+
+ test('each roadmap filter expands matching work items without saving their filtered collapse state',async()=>{
+  await replace(workspace());
+  const page=await context.newPage();
+  await page.goto('/app');
+  await ready(page);
+  const before=await snapshot();
+  const collapsedTask=page.locator('[data-row-task=t4]');
+  const toggle=page.locator('[data-row-feature=f2] [data-action=collapse]');
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await expect(collapsedTask).toHaveCount(0);
+
+  for(const [kind,option] of [['people','Casey UI'],['roles','Frontend Developer'],['platforms','Frontend']] as const){
+   await setRoadmapFilter(page,kind,[option]);
+   await expect(toggle).toHaveAttribute('aria-expanded','true');
+   await expect(collapsedTask).toBeVisible();
+   await expect(page.locator('[data-row-task=t3]')).toBeVisible();
+   await expect(page.locator('[data-row-task=t1]')).toHaveCount(0);
+   await toggle.click();
+   await expect(toggle).toHaveAttribute('aria-expanded','false');
+   await expect(collapsedTask).toHaveCount(0);
+   await setRoadmapFilter(page,kind,[option]);
+   await expect(collapsedTask).toBeVisible();
+   await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+   await expect(toggle).toHaveAttribute('aria-expanded','false');
+   await expect(collapsedTask).toHaveCount(0);
+  }
+
+  expect(await snapshot()).toEqual(before);
+  await page.close();
  });
 });

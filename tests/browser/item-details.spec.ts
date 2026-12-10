@@ -51,6 +51,36 @@ test.describe.serial('readable item breakdowns and calendar-based estimates',()=
   await page.screenshot({path:'test-results/item-breakdown-pending.png',fullPage:true});await page.locator('.breadcrumb').click();await expect(popup).toHaveCount(0);await ready(page);await page.close();
  });
 
+ test('jumps to a distant conflicting sub-item inside a collapsed and filtered-out work item',async()=>{
+  const value=workspace(),data=value.projects[0].data;
+  const task=data.tasks[0],feature=data.features[0];
+  task.dependsOn=['predecessor'];
+  for(let i=0;i<30;i++)data.tasks.push({...task,id:`other-${i}`,title:`Other task ${i}`,assignee:'',dependsOn:[]});
+  data.features.push({...feature,id:'later',title:'Later work',collapsed:true,start:'2027-04-05',baseline:'2027-04-12'});
+  data.tasks.push({...task,id:'predecessor',title:'Later predecessor',featureId:'later',platform:'Frontend',roleId:undefined,assignee:'',start:'2027-04-05',dependsOn:[]});
+  await replace(value);const page=await plannerPage();await ready(page);
+  const before=(await snapshot()).workspace.projects[0].data;
+  const filter=page.getByRole('button',{name:'Filter by platform',exact:true});
+  const menu=page.locator('.roadmap-filter-popover');
+  await filter.click();await menu.getByRole('checkbox',{name:'Backend',exact:true}).check();
+  await menu.getByRole('button',{name:'Done',exact:true}).click();
+  const target=page.locator('[data-row-task=predecessor]'),scroller=page.locator('#ganttScroller');
+  await expect(target).toHaveCount(0);
+  await page.locator('.work-name[data-action=drawer-task][data-id=t1]').hover();
+  const popup=popupFor(page);
+  await popup.getByRole('button',{name:'Go to Later predecessor on the roadmap',exact:true}).click();
+  await expect(popup).toHaveCount(0);
+  await expect(target).toHaveClass(/roadmap-focus-row/);
+  await expect(target.locator('.work-name')).toBeFocused();
+  await expect(target.locator('.task-bar')).toBeInViewport();
+  expect(await scroller.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
+  await filter.click();await expect(menu.getByRole('checkbox',{name:'Backend',exact:true})).toBeChecked();
+  await menu.getByRole('checkbox',{name:'Backend',exact:true}).uncheck();
+  await menu.getByRole('button',{name:'Done',exact:true}).click();
+  await expect(target).toHaveCount(0);
+  await ready(page);expect((await snapshot()).workspace.projects[0].data).toEqual(before);await page.close();
+ });
+
  test('recalculates estimate from resized working availability and keeps hover details usable on narrow screens',async()=>{
   const value=workspace(),data=value.projects[0].data;data.tasks[0].effort=1;data.meetings=[daily(60)];await replace(value);const page=await plannerPage();await ready(page);
   const handle=page.locator('[data-resize-kind=task][data-id=t1][data-resize-edge=end]');await handle.focus();await page.keyboard.press('ArrowRight');await ready(page);
